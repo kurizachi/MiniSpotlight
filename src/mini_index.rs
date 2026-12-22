@@ -17,6 +17,8 @@ const OPEN_EXISTING: DWORD = 3;
 const ERROR_SEM_TIMEOUT: DWORD = 121;
 const ERROR_PIPE_BUSY: DWORD = 231;
 const ERROR_BROKEN_PIPE: DWORD = 109;
+const ERROR_NO_DATA: DWORD = 232;
+const ERROR_PIPE_NOT_CONNECTED: DWORD = 233;
 const INVALID_HANDLE_VALUE: HANDLE = (-1isize) as HANDLE;
 
 #[link(name = "kernel32")]
@@ -124,11 +126,13 @@ fn query_pipe(query: &str, max_results: usize, user_profile_lower: &str) -> Opti
         };
         if ok == FALSE {
             let err = unsafe { GetLastError() };
-            if err != ERROR_BROKEN_PIPE {
-                unsafe { CloseHandle(handle) };
-                return None;
+            // Server reuses the pipe via DisconnectNamedPipe, which signals EOF as
+            // ERROR_PIPE_NOT_CONNECTED (233) or ERROR_BROKEN_PIPE (109) / ERROR_NO_DATA (232).
+            if matches!(err, ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA) {
+                break;
             }
-            break;
+            unsafe { CloseHandle(handle) };
+            return None;
         }
         if read == 0 {
             break;
@@ -268,5 +272,24 @@ impl MiniIndexWorker {
 impl Drop for MiniIndexWorker {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_pipe_returns_files_and_folders_when_daemon_running() {
+        if !is_available() {
+            return;
+        }
+        let items = query_pipe("downloads", 10, "")
+            .expect("query_pipe returned None despite live MiniIndex pipe");
+        assert!(!items.is_empty(), "expected non-empty results for 'downloads'");
+        assert!(
+            items.iter().any(|i| i.kind == ResultKind::Folder),
+            "expected at least one Folder hit for 'downloads'"
+        );
     }
 }
