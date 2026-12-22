@@ -1,0 +1,7 @@
+/target
+Cargo.lock
+counts.txt
+counts.txt.tmp
+*.exe
+*.pdb
+*.log
