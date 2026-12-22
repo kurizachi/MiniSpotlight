@@ -100,52 +100,90 @@ pub fn score_app(name_lower: &str, q_lower: &str, tokens: &[&str]) -> i32 {
     if name_lower.starts_with(q_lower) {
         return 1000;
     }
-    if let Some(idx) = name_lower.find(q_lower) {
-        if let Some(prev) = name_lower[..idx].chars().next_back() {
-            if matches!(prev, ' ' | '-' | '_' | '.') {
-                return 900;
-            }
-        }
-        return 750;
+    // Prefix of any word inside the app name (e.g. "exp" -> "file explorer")
+    if name_lower
+        .split(|c: char| matches!(c, ' ' | '-' | '_' | '.'))
+        .any(|w| !w.is_empty() && w.starts_with(q_lower))
+    {
+        return 900;
     }
     if tokens.len() > 1 && tokens.iter().all(|t| name_lower.contains(t)) {
-        return 680;
+        return 780;
     }
 
-    // Subsequence fuzzy match for short abbreviations (e.g. "vsc", "tg", "експ")
     let q_char_len = q_lower.chars().count();
-    if (2..=12).contains(&q_char_len) {
-        // First check if query is a subsequence of word initials (e.g. "vsc" -> "visual studio code")
+
+    // Mid-word substring only for 3+ chars (e.g. "pad" -> "notepad"), avoiding 1-2 char noise
+    if q_char_len >= 3 && name_lower.contains(q_lower) {
+        return 700;
+    }
+
+    // Word-initials abbreviation match (e.g. "vsc" -> "visual studio code", "cm" -> "character map")
+    if (2..=10).contains(&q_char_len) {
         let mut init_q = q_lower.chars().peekable();
         let mut prev = ' ';
         for ch in name_lower.chars() {
             if matches!(prev, ' ' | '-' | '_' | '.') && init_q.peek() == Some(&ch) {
                 init_q.next();
                 if init_q.peek().is_none() {
-                    return 500 + (q_char_len as i32) * 35;
-                }
-            }
-            prev = ch;
-        }
-
-        // General subsequence match with word-boundary bonus
-        let mut q_chars = q_lower.chars().peekable();
-        let mut hits = 0i32;
-        let mut prev = ' ';
-        for ch in name_lower.chars() {
-            if q_chars.peek() == Some(&ch) {
-                if matches!(prev, ' ' | '-' | '_' | '.') {
-                    hits += 1;
-                }
-                q_chars.next();
-                if q_chars.peek().is_none() {
-                    return 500 + hits * 35;
+                    return 550 + (q_char_len as i32) * 35;
                 }
             }
             prev = ch;
         }
     }
     0
+}
+
+/// Merge matched applications (always shown first!) with matched files/folders so neither
+/// starves the other out of the visible list:
+/// - Apps always sit at the top.
+/// - Up to half of `max_rows` (4 of 8) are reserved for file/folder matches when available.
+/// - Any unused slots on either side are given to the other side.
+pub fn merge_apps_and_files(
+    apps: &[SearchItem],
+    files: Vec<SearchItem>,
+    max_rows: usize,
+) -> Vec<SearchItem> {
+    let mut app_paths = HashSet::with_capacity(apps.len());
+    for a in apps {
+        app_paths.insert(a.path_lower.as_str());
+    }
+
+    let mut seen_files = HashSet::with_capacity(files.len());
+    let mut unique_files = Vec::with_capacity(files.len().min(max_rows));
+    for f in files {
+        if app_paths.contains(f.path_lower.as_str()) {
+            continue;
+        }
+        if seen_files.insert(f.path_lower.clone()) {
+            unique_files.push(f);
+            if unique_files.len() >= max_rows {
+                break;
+            }
+        }
+    }
+
+    let reserved_for_files = unique_files.len().min(max_rows / 2);
+    let app_cap = max_rows.saturating_sub(reserved_for_files);
+
+    let mut combined = Vec::with_capacity(max_rows);
+    let mut seen = HashSet::with_capacity(max_rows * 2);
+
+    for app in apps.iter().take(app_cap) {
+        if seen.insert(app.path_lower.clone()) {
+            combined.push(app.clone());
+        }
+    }
+    for file in unique_files {
+        if combined.len() >= max_rows {
+            break;
+        }
+        if seen.insert(file.path_lower.clone()) {
+            combined.push(file);
+        }
+    }
+    combined
 }
 
 /// Persistent launch-frequency tracker with serialized atomic saves.
@@ -217,19 +255,39 @@ mod tests {
         assert_eq!(score_app("alacritty", "alacritty", &["alacritty"]), 1200);
         assert_eq!(score_app("alacritty", "ala", &["ala"]), 1000);
         assert_eq!(score_app("file explorer", "exp", &["exp"]), 900);
-        assert_eq!(score_app("notepad", "pad", &["pad"]), 750);
+        assert_eq!(score_app("notepad", "pad", &["pad"]), 700);
+        // 1-letter mid-word should NOT match ("calculator" does not start with 'a')
+        assert_eq!(score_app("calculator", "a", &["a"]), 0);
         assert_eq!(
             score_app("visual studio code", "code visual", &["code", "visual"]),
-            680
+            780
         );
-        assert!(score_app("visual studio code", "vsc", &["vsc"]) >= 605);
+        assert!(score_app("visual studio code", "vsc", &["vsc"]) >= 650);
         assert_eq!(score_app("calculator", "zzz", &["zzz"]), 0);
     }
 
     #[test]
     fn score_cyrillic_utf8_safe() {
-        // Multi-byte UTF-8 boundary and char-count fuzzy length
         assert_eq!(score_app("блокнот тест", "тест", &["тест"]), 900);
-        assert!(score_app("провідник файлів", "провфай", &["провфай"]) > 0);
+        assert!(score_app("провідник файлів", "пф", &["пф"]) > 0);
+    }
+
+    #[test]
+    fn merge_keeps_apps_first_and_reserves_slots_for_files() {
+        let mk = |name: &str, kind: ResultKind| SearchItem {
+            name: name.into(),
+            name_lower: name.to_lowercase(),
+            path: format!("C:\\{name}"),
+            path_lower: format!("c:\\{}", name.to_lowercase()),
+            subtitle: String::new(),
+            kind,
+            score: 100,
+        };
+        let apps: Vec<_> = (0..6).map(|i| mk(&format!("App{i}"), ResultKind::App)).collect();
+        let files: Vec<_> = (0..6).map(|i| mk(&format!("File{i}"), ResultKind::File)).collect();
+        let merged = merge_apps_and_files(&apps, files, 8);
+        assert_eq!(merged.len(), 8);
+        assert!(merged[..4].iter().all(|x| x.kind == ResultKind::App));
+        assert!(merged[4..].iter().all(|x| x.kind == ResultKind::File));
     }
 }

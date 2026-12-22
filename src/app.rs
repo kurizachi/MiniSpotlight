@@ -5,7 +5,10 @@ use std::mem::{size_of, zeroed};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-use crate::apps::{exe_dir, index_start_menu_apps, score_app, LaunchCounts, ResultKind, SearchItem};
+use crate::apps::{
+    exe_dir, index_start_menu_apps, merge_apps_and_files, score_app, LaunchCounts, ResultKind,
+    SearchItem,
+};
 use crate::everything::{
     is_everything_available, notify_run_count, parse_reply, send_query, IpcReply,
     MAX_EVERYTHING_FETCH,
@@ -564,9 +567,12 @@ fn run_search(query: &str) {
         sync_edit_width();
     }
 
-    // Only apply instant app matches if Everything hasn't already replied for this exact seq
+    // Show instant app matches immediately if file backend hasn't replied yet.
+    // Cap preview to 4 rows while waiting on file backend so the window expands smoothly instead of shrinking.
     if !already_replied && (!app_matches.is_empty() || !sent) {
-        apply_results(app_matches);
+        let cap = if sent { MAX_VISIBLE_ROWS / 2 } else { MAX_VISIBLE_ROWS };
+        let preview: Vec<SearchItem> = app_matches.into_iter().take(cap).collect();
+        apply_results(preview);
     }
 }
 
@@ -836,26 +842,7 @@ unsafe extern "system" fn wnd_proc(
                     return None;
                 }
                 st.last_ipc_reply_seq = seq;
-
-                let mut seen = std::collections::HashSet::with_capacity(MAX_VISIBLE_ROWS * 2);
-                let mut combined = Vec::with_capacity(MAX_VISIBLE_ROWS);
-                for app in &st.pending_apps {
-                    if combined.len() >= MAX_VISIBLE_ROWS {
-                        break;
-                    }
-                    if seen.insert(app.path_lower.clone()) {
-                        combined.push(app.clone());
-                    }
-                }
-                for file in files {
-                    if combined.len() >= MAX_VISIBLE_ROWS {
-                        break;
-                    }
-                    if seen.insert(file.path_lower.clone()) {
-                        combined.push(file);
-                    }
-                }
-                Some(combined)
+                Some(merge_apps_and_files(&st.pending_apps, files, MAX_VISIBLE_ROWS))
             })
             .flatten();
             if let Some(combined) = merged {

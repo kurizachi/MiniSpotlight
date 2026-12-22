@@ -1,10 +1,9 @@
 //! Native Everything 1.4 / 1.5 IPC v2 client (`WM_COPYDATA`) and result ranking.
 
-use std::collections::HashSet;
 use std::path::Path;
 use std::ptr::null;
 
-use crate::apps::{ResultKind, SearchItem};
+use crate::apps::{merge_apps_and_files, ResultKind, SearchItem};
 use crate::theme::MAX_VISIBLE_ROWS;
 use crate::win32::*;
 
@@ -159,27 +158,7 @@ pub fn parse_reply(
         parse_list2_bytes(data, pending_query_lower, user_profile_prefix)
     };
 
-    let mut seen = HashSet::with_capacity(MAX_VISIBLE_ROWS * 2);
-    let mut combined = Vec::with_capacity(MAX_VISIBLE_ROWS);
-
-    for app in pending_apps {
-        if combined.len() >= MAX_VISIBLE_ROWS {
-            break;
-        }
-        if seen.insert(app.path_lower.clone()) {
-            combined.push(app.clone());
-        }
-    }
-    for file in files {
-        if combined.len() >= MAX_VISIBLE_ROWS {
-            break;
-        }
-        if seen.insert(file.path_lower.clone()) {
-            combined.push(file);
-        }
-    }
-
-    IpcReply::Results(combined)
+    IpcReply::Results(merge_apps_and_files(pending_apps, files, MAX_VISIBLE_ROWS))
 }
 
 fn read_u32_le(data: &[u8], off: usize) -> Option<u32> {
