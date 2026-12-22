@@ -66,6 +66,7 @@ pub const WM_HOTKEY: UINT = 0x0312;
 pub const WM_APP: UINT = 0x8000;
 pub const WM_TRAY: UINT = WM_APP + 1;
 pub const WM_ICON_READY: UINT = WM_APP + 2;
+pub const WM_MINI_INDEX_READY: UINT = WM_APP + 3;
 
 // --- Edit control messages & notifications ---
 pub const EM_GETSEL: UINT = 0x00B0;

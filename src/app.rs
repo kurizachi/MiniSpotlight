@@ -11,6 +11,7 @@ use crate::everything::{
     MAX_EVERYTHING_FETCH,
 };
 use crate::icons::IconManager;
+use crate::mini_index::{self, MiniIndexWorker};
 use crate::render::{Fonts, Renderer};
 use crate::theme::*;
 use crate::win32::*;
@@ -44,6 +45,7 @@ struct AppState {
     cursor_hand: HCURSOR,
     renderer: Renderer,
     icons: IconManager,
+    mini_index: MiniIndexWorker,
 
     apps: Vec<SearchItem>,
     results: Vec<SearchItem>,
@@ -190,6 +192,7 @@ pub fn run() {
         cursor_hand: unsafe { LoadCursorW(null_mut(), IDC_HAND) },
         renderer: Renderer::new(),
         icons: IconManager::new(hwnd),
+        mini_index: MiniIndexWorker::new(hwnd),
         apps: index_start_menu_apps(),
         results: Vec::with_capacity(MAX_VISIBLE_ROWS),
         pending_apps: Vec::new(),
@@ -200,7 +203,7 @@ pub fn run() {
         hover: -1,
         tracking_mouse: false,
         visible: false,
-        everything_ok: is_everything_available(),
+        everything_ok: is_file_index_available(),
         search_seq: 0,
         last_ipc_reply_seq: 0,
         cleaned_up: false,
@@ -244,6 +247,7 @@ fn cleanup_and_drop() {
             return null_mut();
         }
         st.cleaned_up = true;
+        st.mini_index.shutdown();
         st.icons.shutdown();
         st.hwnd
     })
@@ -431,8 +435,12 @@ fn show_default_apps() {
     apply_results(list);
 }
 
+fn is_file_index_available() -> bool {
+    mini_index::is_available() || is_everything_available()
+}
+
 fn show_launcher() {
-    let ev_ok = is_everything_available();
+    let ev_ok = is_file_index_available();
     let Some((hwnd, edit_hwnd, ev_changed)) = with_app_mut(|st| {
         let changed = st.everything_ok != ev_ok;
         st.everything_ok = ev_ok;
@@ -500,7 +508,8 @@ fn run_search(query: &str) {
 
     let q_lower = q.to_lowercase();
 
-    let Some((hwnd, seq, app_matches)) = with_app_mut(|st| {
+    let use_mini_index = mini_index::is_available();
+    let Some((hwnd, seq, app_matches, sent_mini)) = with_app_mut(|st| {
         st.search_seq = st.search_seq.wrapping_add(1);
         let seq = st.search_seq;
 
@@ -522,13 +531,25 @@ fn run_search(query: &str) {
 
         st.pending_apps = matches.clone();
         st.pending_query_lower = q_lower;
-        (st.hwnd, seq, matches)
+        if use_mini_index {
+            st.mini_index.enqueue(
+                seq,
+                q.to_string(),
+                st.user_profile_prefix.clone(),
+                MAX_EVERYTHING_FETCH as usize,
+            );
+        }
+        (st.hwnd, seq, matches, use_mini_index)
     }) else {
         return;
     };
 
-    // Send IPC query outside any RefCell borrow (Everything may reply synchronously)
-    let sent = send_query(hwnd, q, seq, MAX_EVERYTHING_FETCH);
+    // Prefer MiniIndex Named Pipe when available; otherwise fall back to Everything IPC
+    let sent = if sent_mini {
+        true
+    } else {
+        send_query(hwnd, q, seq, MAX_EVERYTHING_FETCH)
+    };
 
     let Some((ev_changed, already_replied)) = with_app_mut(|st| {
         let changed = st.everything_ok != sent;
@@ -805,6 +826,40 @@ unsafe extern "system" fn wnd_proc(
             let should_repaint = with_app_mut(|st| st.icons.drain_ready() && st.visible).unwrap_or(false);
             if should_repaint {
                 InvalidateRect(hwnd, null(), FALSE);
+            }
+            return 0;
+        }
+        WM_MINI_INDEX_READY => {
+            let merged = with_app_mut(|st| {
+                let (seq, files) = st.mini_index.take_ready()?;
+                if seq != st.search_seq || !st.visible {
+                    return None;
+                }
+                st.last_ipc_reply_seq = seq;
+
+                let mut seen = std::collections::HashSet::with_capacity(MAX_VISIBLE_ROWS * 2);
+                let mut combined = Vec::with_capacity(MAX_VISIBLE_ROWS);
+                for app in &st.pending_apps {
+                    if combined.len() >= MAX_VISIBLE_ROWS {
+                        break;
+                    }
+                    if seen.insert(app.path_lower.clone()) {
+                        combined.push(app.clone());
+                    }
+                }
+                for file in files {
+                    if combined.len() >= MAX_VISIBLE_ROWS {
+                        break;
+                    }
+                    if seen.insert(file.path_lower.clone()) {
+                        combined.push(file);
+                    }
+                }
+                Some(combined)
+            })
+            .flatten();
+            if let Some(combined) = merged {
+                apply_results(combined);
             }
             return 0;
         }
