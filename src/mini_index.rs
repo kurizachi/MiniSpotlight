@@ -15,6 +15,7 @@ const GENERIC_READ: DWORD = 0x8000_0000;
 const GENERIC_WRITE: DWORD = 0x4000_0000;
 const OPEN_EXISTING: DWORD = 3;
 const ERROR_SEM_TIMEOUT: DWORD = 121;
+const ERROR_PIPE_BUSY: DWORD = 231;
 const ERROR_BROKEN_PIPE: DWORD = 109;
 const INVALID_HANDLE_VALUE: HANDLE = (-1isize) as HANDLE;
 
@@ -60,17 +61,29 @@ pub fn is_available() -> bool {
 /// Send a single query to `MiniIndex` over Named Pipe and parse `<D|F>\t<score>\t<path>\n`.
 fn query_pipe(query: &str, max_results: usize, user_profile_lower: &str) -> Option<Vec<SearchItem>> {
     let pipe_w = wide(PIPE_NAME);
-    let handle = unsafe {
-        CreateFileW(
-            pipe_w.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            0,
-            null_mut(),
-            OPEN_EXISTING,
-            0,
-            null_mut(),
-        )
-    };
+    let mut handle = INVALID_HANDLE_VALUE;
+    for _ in 0..3 {
+        handle = unsafe {
+            CreateFileW(
+                pipe_w.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                null_mut(),
+                OPEN_EXISTING,
+                0,
+                null_mut(),
+            )
+        };
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            break;
+        }
+        if unsafe { GetLastError() } != ERROR_PIPE_BUSY {
+            return None;
+        }
+        unsafe {
+            WaitNamedPipeW(pipe_w.as_ptr(), 100);
+        }
+    }
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
         return None;
     }
@@ -203,13 +216,14 @@ impl MiniIndexWorker {
             };
 
             if let Some((seq, query, user_profile_lower, max_results)) = next {
-                if let Some(items) = query_pipe(&query, max_results, &user_profile_lower) {
-                    if let Ok(mut out) = d_w.lock() {
-                        *out = Some((seq, items));
-                    }
-                    unsafe {
-                        PostMessageW(hwnd_raw as HWND, WM_MINI_INDEX_READY, 0, 0);
-                    }
+                // Always post WM_MINI_INDEX_READY (even if pipe fails mid-query) so UI never
+                // stays stuck showing stale default apps when there are 0 matches!
+                let items = query_pipe(&query, max_results, &user_profile_lower).unwrap_or_default();
+                if let Ok(mut out) = d_w.lock() {
+                    *out = Some((seq, items));
+                }
+                unsafe {
+                    PostMessageW(hwnd_raw as HWND, WM_MINI_INDEX_READY, 0, 0);
                 }
             }
         });
