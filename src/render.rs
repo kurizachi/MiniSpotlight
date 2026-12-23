@@ -163,8 +163,8 @@ impl Renderer {
         // --- Pass 1: Software anti-aliased vector shapes ---
         {
             let mut surf = self.surface();
-            surf.fill_rect(0, 0, w, h, BG_COLOR);
-            surf.fill_rect(0, 0, w, m.search_h, SEARCH_BG_COLOR);
+            surf.fill_rect(0, 0, w, h, bg_color());
+            surf.fill_rect(0, 0, w, m.search_h, search_bg_color());
 
             // Smooth anti-aliased magnifying glass
             let ix = m.sf(19.0);
@@ -181,13 +181,13 @@ impl Renderer {
                 ix + m.sf(18.0),
                 iy + m.sf(18.0),
                 m.sf(1.9),
-                ACCENT_COLOR,
+                accent_color(),
             );
 
             // Subtle divider line below search bar
             if count > 0 {
                 let div_h = m.s(1).max(1);
-                surf.fill_rect(m.s(14), m.search_h, w - m.s(14), m.search_h + div_h, BORDER_COLOR);
+                surf.fill_rect(m.s(14), m.search_h, w - m.s(14), m.search_h + div_h, border_color());
             }
 
             // Row pills, accent bars, fallback icons, and badges
@@ -199,7 +199,7 @@ impl Renderer {
                 let ry1 = (y + m.row_h - m.s(2)) as f32;
 
                 if i == selected {
-                    surf.fill_rounded_rect_aa(rx0, ry0, rx1, ry1, row_r, SELECTED_BG_COLOR);
+                    surf.fill_rounded_rect_aa(rx0, ry0, rx1, ry1, row_r, selected_bg_color());
                     // Left accent indicator pill
                     surf.fill_rounded_rect_aa(
                         rx0,
@@ -207,10 +207,10 @@ impl Renderer {
                         rx0 + m.sf(3.2).max(2.0),
                         (y + m.row_h - m.s(12)) as f32,
                         m.sf(1.6),
-                        ACCENT_COLOR,
+                        accent_color(),
                     );
                 } else if i as i32 == hover {
-                    surf.fill_rounded_rect_aa(rx0, ry0, rx1, ry1, row_r, HOVER_BG_COLOR);
+                    surf.fill_rounded_rect_aa(rx0, ry0, rx1, ry1, row_r, hover_bg_color());
                 }
 
                 // Fallback icon pill while async icon is loading (or missing)
@@ -219,7 +219,7 @@ impl Renderer {
                     let fb_color = if item.kind == ResultKind::Folder {
                         FALLBACK_FOLDER_COLOR
                     } else {
-                        ACCENT_SOFT
+                        accent_soft()
                     };
                     surf.fill_rounded_rect_aa(
                         m.s(25) as f32,
@@ -250,7 +250,7 @@ impl Renderer {
                 h as f32,
                 m.corner_r as f32,
                 m.sf(1.3).max(1.2),
-                BORDER_COLOR,
+                border_color(),
             );
         }
 
@@ -263,7 +263,7 @@ impl Renderer {
             // Subtle "Apps only" status badge if Everything IPC isn't running
             if !everything_ok {
                 SelectObject(mem_dc, fonts.status.raw());
-                SetTextColor(mem_dc, TEXT_SECONDARY.colorref());
+                SetTextColor(mem_dc, text_secondary().colorref());
                 let mut status_rc = RECT {
                     left: w - m.s(90),
                     top: 0,
@@ -300,7 +300,7 @@ impl Renderer {
 
                 // Title
                 SelectObject(mem_dc, fonts.title.raw());
-                SetTextColor(mem_dc, TEXT_PRIMARY.colorref());
+                SetTextColor(mem_dc, text_primary().colorref());
                 let mut trc = RECT {
                     left: text_x,
                     top: y + m.s(7),
@@ -318,7 +318,7 @@ impl Renderer {
 
                 // Subtitle
                 SelectObject(mem_dc, fonts.sub.raw());
-                SetTextColor(mem_dc, TEXT_SECONDARY.colorref());
+                SetTextColor(mem_dc, text_secondary().colorref());
                 let mut src = RECT {
                     left: text_x,
                     top: y + m.s(29),

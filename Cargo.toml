@@ -2,7 +2,7 @@
 name = "mini-spotlight"
 version = "0.2.0"
 edition = "2021"
-description = "Ultra-lightweight native Win32 Spotlight-style launcher powered by Everything IPC"
+description = "Ultra-lightweight native Win32 Spotlight-style launcher powered by MiniIndex and Everything IPC"
 license = "MIT"
 keywords = ["windows", "launcher", "spotlight", "everything", "win32"]
 categories = ["os::windows-apis"]

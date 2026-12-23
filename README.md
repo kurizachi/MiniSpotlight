@@ -7,20 +7,22 @@ Ultra-lightweight native Win32 Spotlight-style application and file launcher wri
 - **Zero external crates** — pure Rust + direct Win32/COM bindings, compiles to a single compact `.exe`.
 - **Sub-millisecond file search** — connects to [MiniIndex](https://github.com/kurizachi/MiniIndex) over Named Pipe (`\\.\pipe\MiniIndex`) when running, automatically falls back to Everything 1.4 / 1.5 over native `EVERYTHING_IPC_COPYDATA_QUERY2W`, and gracefully degrades to *Apps only* mode if neither is available.
 - **App-first ranking & frequency learning** — Start Menu `.lnk` apps rank first with exact, prefix, word-boundary, multi-token, and Unicode-safe subsequence fuzzy matching, boosted by local launch frequency (`counts.txt`).
-- **Clean arrow-free icons** — resolves `.lnk` targets & exact icon indexes via Unicode `IShellLinkW` + `ExtractIconExW` + `SHGetImageList` on a `Condvar`-driven background STA thread (0% CPU / 0 wakeups when idle).
-- **Smooth anti-aliased HiDPI UI** — custom 32bpp DIB backbuffer with signed-distance-field anti-aliased rounded borders, selection pills, badges, and magnifying glass icon, paired with native ClearType text.
+- **Clean arrow-free icons** — resolves `.lnk` targets & exact icon indexes via Unicode `IShellLinkW` + `ExtractIconExW` + `SHGetImageList` on a `Condvar`-driven background STA thread (0% CPU / 0 wakeups when idle), with startup preloading for instant display.
+- **Smooth anti-aliased HiDPI UI & shared theming** — custom 32bpp DIB backbuffer with signed-distance-field anti-aliased rounded borders, selection pills, badges, and magnifying glass icon, paired with native ClearType text and shared `%USERPROFILE%\.config\minishell\theme.ini` color presets.
+- **Right-click context menu** — Open, Run as Administrator, Open Containing Folder, and Copy Path.
 - **Multi-monitor & Explorer-restart resilient** — opens centered on the monitor containing the mouse cursor and automatically restores its tray icon on `TaskbarCreated`.
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Alt + Space` | Toggle launcher |
+| `Win` (via [MiniShell](https://github.com/kurizachi/MiniShell)) | Toggle launcher (`MiniSpotlightToggle` broadcast) |
 | `Up` / `Down` or `Tab` / `Shift + Tab` | Navigate results |
 | `Enter` | Launch selected app / open file or folder |
 | `Ctrl + Enter` | Reveal item in File Explorer |
 | `Ctrl + Shift + C` | Copy full path to clipboard |
 | `Ctrl + Backspace` | Delete previous word |
+| `Right-Click` | Context menu (Open, Run as Admin, Open Folder, Copy Path) |
 | `Esc` | Hide and clear query |
 
 ## Requirements

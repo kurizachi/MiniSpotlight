@@ -110,6 +110,7 @@ pub const SWP_NOACTIVATE: UINT = 0x0010;
 
 pub const RDW_INVALIDATE: UINT = 0x0001;
 pub const RDW_ERASE: UINT = 0x0004;
+pub const RDW_FRAME: UINT = 0x0400;
 pub const RDW_ALLCHILDREN: UINT = 0x0080;
 pub const RDW_UPDATENOW: UINT = 0x0100;
 
@@ -469,7 +470,21 @@ extern "system" {
     ) -> LRESULT;
     pub fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
     pub fn SetForegroundWindow(hWnd: HWND) -> BOOL;
+    pub fn BringWindowToTop(hWnd: HWND) -> BOOL;
+    pub fn GetForegroundWindow() -> HWND;
+    pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut DWORD) -> DWORD;
+    pub fn AttachThreadInput(idAttach: DWORD, idAttachTo: DWORD, fAttach: BOOL) -> BOOL;
     pub fn SetFocus(hWnd: HWND) -> HWND;
+    pub fn FillRect(hDC: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    pub fn GetCurrentThreadId() -> DWORD;
+}
+
+#[link(name = "user32")]
+extern "system" {
     pub fn SetWindowPos(
         hWnd: HWND,
         hWndInsertAfter: HWND,

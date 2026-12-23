@@ -19,7 +19,6 @@ use crate::render::{Fonts, Renderer};
 use crate::theme::*;
 use crate::win32::*;
 
-const HOTKEY_ID: i32 = 1;
 const SEARCH_TIMER_ID: usize = 1;
 const SEARCH_DEBOUNCE_MS: UINT = 35;
 const TRAY_ICON_ID: UINT = 1;
@@ -28,6 +27,11 @@ const IDM_OPEN: UINT = 1001;
 const IDM_RELOAD: UINT = 1002;
 const IDM_EXIT: UINT = 1003;
 
+const IDM_ITEM_OPEN: UINT = 2001;
+const IDM_ITEM_RUNAS: UINT = 2002;
+const IDM_ITEM_FOLDER: UINT = 2003;
+const IDM_ITEM_COPY: UINT = 2004;
+
 const PLACEHOLDER_TEXT: &str = "Search apps and files...";
 
 struct AppState {
@@ -35,6 +39,7 @@ struct AppState {
     edit_hwnd: HWND,
     prev_edit_proc: Option<WNDPROC>,
     taskbar_created_msg: UINT,
+    toggle_msg: UINT,
 
     metrics: Metrics,
     edit_top: i32,
@@ -95,11 +100,12 @@ pub fn run() {
     let dpi = system_dpi_scale();
     let metrics = Metrics::for_dpi(dpi);
     let fonts = Fonts::new(dpi);
-    let search_brush = OwnedBrush::solid(SEARCH_BG_COLOR.colorref());
+    let search_brush = OwnedBrush::solid(search_bg_color().colorref());
 
     let hinst = unsafe { GetModuleHandleW(null()) };
     let cls_name = wide("MiniSpotlightWin32");
     let taskbar_created_msg = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
+    let toggle_msg = unsafe { RegisterWindowMessageW(wide("MiniSpotlightToggle").as_ptr()) };
 
     let wc = WNDCLASSW {
         style: 0,
@@ -184,6 +190,7 @@ pub fn run() {
         edit_hwnd,
         prev_edit_proc,
         taskbar_created_msg,
+        toggle_msg,
         metrics,
         edit_top,
         edit_h,
@@ -216,6 +223,13 @@ pub fn run() {
         *cell.borrow_mut() = Some(state);
     });
 
+    // Preload Start Menu app icons in the background before the first open
+    with_app_mut(|st| {
+        for app in st.apps.iter().take(60) {
+            let _ = st.icons.get_or_request(app);
+        }
+    });
+
     update_window_geometry();
     center_on_cursor_monitor();
 
@@ -224,14 +238,6 @@ pub fn run() {
     }
 
     add_tray_icon(hwnd);
-    let hotkey_ok = unsafe { RegisterHotKey(hwnd, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE) != FALSE };
-    if !hotkey_ok {
-        show_tray_balloon(
-            hwnd,
-            "MiniSpotlight",
-            "Alt + Space is already registered by another application.",
-        );
-    }
 
     let mut msg: MSG = unsafe { zeroed() };
     unsafe {
@@ -259,7 +265,6 @@ fn cleanup_and_drop() {
     if !hwnd.is_null() {
         unsafe {
             KillTimer(hwnd, SEARCH_TIMER_ID);
-            UnregisterHotKey(hwnd, HOTKEY_ID);
         }
         remove_tray_icon(hwnd);
     }
@@ -278,23 +283,9 @@ fn add_tray_icon(hwnd: HWND) {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
-    copy_wide_fixed("MiniSpotlight (Alt + Space)", &mut nid.szTip);
+    copy_wide_fixed("MiniSpotlight", &mut nid.szTip);
     unsafe {
         Shell_NotifyIconW(NIM_ADD, &nid);
-    }
-}
-
-fn show_tray_balloon(hwnd: HWND, title: &str, text: &str) {
-    let mut nid: NOTIFYICONDATAW = unsafe { zeroed() };
-    nid.cbSize = size_of::<NOTIFYICONDATAW>() as DWORD;
-    nid.hWnd = hwnd;
-    nid.uID = TRAY_ICON_ID;
-    nid.uFlags = NIF_INFO;
-    nid.dwInfoFlags = NIIF_WARNING;
-    copy_wide_fixed(title, &mut nid.szInfoTitle);
-    copy_wide_fixed(text, &mut nid.szInfo);
-    unsafe {
-        Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
 }
 
@@ -342,10 +333,10 @@ fn update_window_geometry() -> bool {
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOREDRAW,
         );
         let e = corner_r * 2;
-        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, e, e);
+        let rgn = CreateRoundRectRgn(0, 0, w, h, e, e);
         if !rgn.is_null() {
             // SetWindowRgn takes ownership of `rgn` on success
-            if SetWindowRgn(hwnd, rgn, FALSE) == 0 {
+            if SetWindowRgn(hwnd, rgn, TRUE) == 0 {
                 DeleteObject(rgn);
             }
         }
@@ -354,7 +345,7 @@ fn update_window_geometry() -> bool {
             hwnd,
             null(),
             null_mut(),
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW,
         );
     }
     true
@@ -469,8 +460,20 @@ fn show_launcher() {
             null_mut(),
             RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
         );
+        let fg = GetForegroundWindow();
+        let cur_tid = GetCurrentThreadId();
+        let fg_tid = if !fg.is_null() {
+            GetWindowThreadProcessId(fg, null_mut())
+        } else {
+            0
+        };
+        let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+        BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         SetFocus(edit_hwnd);
+        if attached {
+            AttachThreadInput(cur_tid, fg_tid, 0);
+        }
     }
 }
 
@@ -607,6 +610,57 @@ fn launch_selected(open_folder: bool) {
     }
 }
 
+fn show_item_menu(hwnd: HWND) {
+    let Some(item) = with_app(|st| st.results.get(st.selected).cloned()).flatten() else {
+        return;
+    };
+    let mut pt = POINT::default();
+    let cmd = unsafe {
+        GetCursorPos(&mut pt);
+        let menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, IDM_ITEM_OPEN as usize, wide("Open").as_ptr());
+        if item.kind != ResultKind::Folder {
+            AppendMenuW(menu, MF_STRING, IDM_ITEM_RUNAS as usize, wide("Run as administrator").as_ptr());
+        }
+        AppendMenuW(menu, MF_STRING, IDM_ITEM_FOLDER as usize, wide("Open containing folder").as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, IDM_ITEM_COPY as usize, wide("Copy path").as_ptr());
+        let cmd = TrackPopupMenu(
+            menu,
+            0x0100 | TPM_RIGHTBUTTON, // TPM_RETURNCMD
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            null(),
+        ) as UINT;
+        DestroyMenu(menu);
+        cmd
+    };
+    match cmd {
+        IDM_ITEM_OPEN => launch_selected(false),
+        IDM_ITEM_RUNAS => {
+            with_app_mut(|st| st.launch_counts.increment_and_save(&item.path_lower));
+            hide_launcher();
+            let dir = Path::new(&item.path).parent().and_then(|p| p.to_str());
+            let w_dir = dir.map(wide);
+            unsafe {
+                ShellExecuteW(
+                    null_mut(),
+                    wide("runas").as_ptr(),
+                    wide(&item.path).as_ptr(),
+                    null(),
+                    w_dir.as_ref().map(|d| d.as_ptr()).unwrap_or(null()),
+                    1, // SW_SHOWNORMAL
+                );
+            }
+        }
+        IDM_ITEM_FOLDER => launch_selected(true),
+        IDM_ITEM_COPY => copy_selected_path(),
+        _ => {}
+    }
+}
+
 fn copy_selected_path() {
     let Some((hwnd, path)) = with_app(|st| {
         st.results
@@ -713,6 +767,15 @@ unsafe extern "system" fn edit_proc(
             }
             _ => {}
         },
+        WM_ERASEBKGND => {
+            if let Some(brush) = with_app(|st| st.search_brush.raw()) {
+                let hdc = wparam as HDC;
+                let mut rc = RECT::default();
+                GetClientRect(hwnd, &mut rc);
+                FillRect(hdc, &rc, brush);
+                return 1;
+            }
+        }
         // Suppress system beep & control glyphs for keys we handle on WM_KEYDOWN
         WM_CHAR => {
             if matches!(wparam, 0x09 | 0x0A | 0x0D | 0x1B | 0x7F) {
@@ -753,7 +816,17 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let taskbar_msg = with_app(|st| st.taskbar_created_msg).unwrap_or(0);
+    let (taskbar_msg, toggle_msg) = with_app(|st| (st.taskbar_created_msg, st.toggle_msg)).unwrap_or((0, 0));
+    if toggle_msg != 0 && msg == toggle_msg {
+        if with_app(|st| st.visible).unwrap_or(false) {
+            hide_launcher();
+        } else {
+            let apps = index_start_menu_apps();
+            with_app_mut(|st| st.apps = apps);
+            show_launcher();
+        }
+        return 0;
+    }
     if taskbar_msg != 0 && msg == taskbar_msg {
         add_tray_icon(hwnd);
         return 0;
@@ -790,19 +863,10 @@ unsafe extern "system" fn wnd_proc(
         WM_CTLCOLOREDIT => {
             if let Some(brush) = with_app(|st| st.search_brush.raw()) {
                 let hdc = wparam as HDC;
-                SetTextColor(hdc, TEXT_PRIMARY.colorref());
-                SetBkColor(hdc, SEARCH_BG_COLOR.colorref());
+                SetTextColor(hdc, text_primary().colorref());
+                SetBkColor(hdc, search_bg_color().colorref());
                 return brush as LRESULT;
             }
-        }
-        WM_HOTKEY if wparam == HOTKEY_ID as WPARAM => {
-            let is_vis = with_app(|st| st.visible).unwrap_or(false);
-            if is_vis {
-                hide_launcher();
-            } else {
-                show_launcher();
-            }
-            return 0;
         }
         WM_COPYDATA => {
             let reply = with_app_mut(|st| {
@@ -967,6 +1031,24 @@ unsafe extern "system" fn wnd_proc(
             .unwrap_or(false);
             if clicked {
                 launch_selected(is_key_down(VK_CONTROL));
+            }
+            return 0;
+        }
+        WM_RBUTTONUP => {
+            let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+            let clicked = with_app_mut(|st| {
+                let idx = st.metrics.hit_test(y, st.results.len());
+                if idx >= 0 {
+                    st.selected = idx as usize;
+                    InvalidateRect(st.hwnd, null(), FALSE);
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+            if clicked {
+                show_item_menu(hwnd);
             }
             return 0;
         }
