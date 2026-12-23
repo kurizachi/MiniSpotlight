@@ -144,7 +144,7 @@ pub fn run() {
     }
 
     // Size the EDIT control from actual font metrics so descenders (g, y, р, у, д) are never clipped
-    let edit_h = (fonts.search.line_height() + metrics.s(4)).min(metrics.search_h - metrics.s(8));
+    let edit_h = (fonts.search.line_height() + metrics.s(12)).min(metrics.search_h - metrics.s(4));
     let edit_top = (metrics.search_h - edit_h) / 2;
     let edit_hwnd = unsafe {
         CreateWindowExW(

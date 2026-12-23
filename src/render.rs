@@ -303,9 +303,9 @@ impl Renderer {
                 SetTextColor(mem_dc, text_primary().colorref());
                 let mut trc = RECT {
                     left: text_x,
-                    top: y + m.s(7),
+                    top: y + m.s(6),
                     right: max_text_r,
-                    bottom: y + m.s(31),
+                    bottom: y + m.s(32),
                 };
                 wide_into(&item.name, &mut self.wide_buf);
                 DrawTextW(
@@ -321,9 +321,9 @@ impl Renderer {
                 SetTextColor(mem_dc, text_secondary().colorref());
                 let mut src = RECT {
                     left: text_x,
-                    top: y + m.s(29),
+                    top: y + m.s(30),
                     right: max_text_r,
-                    bottom: y + m.s(47),
+                    bottom: y + m.s(49),
                 };
                 wide_into(&item.subtitle, &mut self.wide_buf);
                 DrawTextW(
